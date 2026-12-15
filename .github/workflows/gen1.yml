@@ -18,8 +18,8 @@ jobs:
       - name: Verify private source bundle
         run: |
           mkdir -p reports
-          echo 'ebc2909c3159eeabe17bf7e809e82a02319dd1adf6ae9c864c04030f6bf1303c  hornet-source.tar.gz' | sha256sum -c -
-          tar -xzf hornet-source.tar.gz
+          echo 'a76e9837dc28a4d4aabaf8cc9069715171107cd78a03fac747dfb8e9b8ba40a1  hornet-fast.tar.gz' | sha256sum -c -
+          tar -xzf hornet-fast.tar.gz
           sha256sum -c --quiet SOURCES.sha256
           set -o pipefail
           bash verify.sh | tee reports/local.txt
@@ -31,7 +31,7 @@ jobs:
       - name: Prepare Gen1 sources and configuration
         run: |
           set -o pipefail
-          bash build.sh prepare 2>&1 | tee reports/prepare.txt
+          bash build.sh prepare 2>&1 | tee reports/prepare.txt | tail -n 30
           cp immortalwrt/hornet.proposed immortalwrt/.config
           (cd immortalwrt && make defconfig)
           python3 audit.py config immortalwrt
@@ -44,6 +44,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p reports
+          if [ -f immortalwrt/.config ]; then grep -E "^CONFIG_(TARGET_|PACKAGE_|USE_APK)" immortalwrt/.config > reports/options.txt || true; fi
+          if [ -f immortalwrt/tmp/.packageinfo ]; then grep -E "^(Package:|ABI-Version:)" immortalwrt/tmp/.packageinfo > reports/metadata.txt; fi
           for f in immortalwrt/hornet.{proposed,missing} immortalwrt/bin/targets/qualcommax/ipq807x/*.{manifest,buildinfo}; do
             if [ -f "$f" ]; then cp "$f" reports/; fi
           done
