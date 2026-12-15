@@ -37,6 +37,7 @@ jobs:
           sed -i 's/c0e71d28ba557e1e7c91388d2c9b9205fdb583d9/6f8f6461e8a6a0bbc134592d12353700fe698506/' feeds.upstream
           sed -i '/^# Recover three recipes/,$d' prepare.sh
           cp feeds.upstream reports/feeds.requested
+          sed -i '/^CONFIG_VERSIONOPT=y/i CONFIG_IMAGEOPT=y' target.seed
           bash build.sh prepare 2>&1 | tee reports/prepare.txt | tail -n 30
           cp immortalwrt/hornet.proposed immortalwrt/.config
           (cd immortalwrt && make defconfig)
