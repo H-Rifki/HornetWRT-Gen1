@@ -1,0 +1,74 @@
+name: HornetWRT Gen1 private build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gen1-private
+  cancel-in-progress: false
+jobs:
+  gen1:
+    if: github.event.repository.private == true && github.repository_owner == 'Zairifki'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify private source bundle
+        run: |
+          mkdir -p reports
+          echo 'ebc2909c3159eeabe17bf7e809e82a02319dd1adf6ae9c864c04030f6bf1303c  hornet-source.tar.gz' | sha256sum -c -
+          tar -xzf hornet-source.tar.gz
+          sha256sum -c --quiet SOURCES.sha256
+          set -o pipefail
+          bash verify.sh | tee reports/local.txt
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools python3-pyelftools python3-venv rsync swig unzip zlib1g-dev file wget curl libelf-dev libtool libgmp-dev libmpc-dev libmpfr-dev liblzma-dev zstd time jq
+          df -h .
+      - name: Prepare Gen1 sources and configuration
+        run: |
+          set -o pipefail
+          bash build.sh prepare 2>&1 | tee reports/prepare.txt
+          cp immortalwrt/hornet.proposed immortalwrt/.config
+          (cd immortalwrt && make defconfig)
+          python3 audit.py config immortalwrt
+      - name: Compile and compare package manifest
+        run: |
+          set -o pipefail
+          bash build.sh compile 2>&1 | tail -n 600 | tee reports/build-tail.txt
+      - name: Gather diagnostics
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p reports
+          for f in immortalwrt/hornet.{proposed,missing} immortalwrt/bin/targets/qualcommax/ipq807x/*.{manifest,buildinfo}; do
+            if [ -f "$f" ]; then cp "$f" reports/; fi
+          done
+          if [ -d immortalwrt/.git ]; then git -C immortalwrt rev-parse --verify HEAD > reports/base.txt || true; fi
+          for repo in immortalwrt/feeds/*/.git; do
+            if [ -d "$repo" ]; then echo "$repo $(git -C "$(dirname "$repo")" rev-parse HEAD)" >> reports/feeds.txt; fi
+          done
+      - name: Retain private reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gen1-checks
+          path: reports/
+          retention-days: 7
+      - name: Collect untested Gen1 image
+        if: success()
+        run: |
+          mkdir candidate
+          cp immortalwrt/bin/targets/qualcommax/ipq807x/*arcadyan_aw1000*sysupgrade.bin candidate/
+          (cd candidate && sha256sum *.bin > SHA256SUMS)
+      - name: Retain private build for review
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gen1-untested-do-not-flash
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
