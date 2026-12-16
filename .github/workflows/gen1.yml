@@ -73,10 +73,24 @@ jobs:
           b.write_text(b.read_text().replace(old, '(make -j"$jobs" || make -j1 V=s))'))
           PY
           cp immortalwrt/feeds/packages/lang/rust/Makefile reports/rust-host.mk
+      - name: Mark optional IPv4 RPS helper in NSS 11.4
+        run: |
+          set -eu
+          drv=immortalwrt/feeds/nss/qca-nss-drv
+          test "$(git -C "$drv" rev-parse HEAD)" = 0d970dbf0185e3f53709bd803e8a466598023c57
+          test -d "$drv/patches-11.4"
+          cat > "$drv/patches-11.4/9999-hornet-rps-optional.patch" <<'PATCH'
+          --- a/nss_rps.c
+          +++ b/nss_rps.c
+          @@ -284 +284 @@
+          -static nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          +static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          PATCH
+          cp "$drv/patches-11.4/9999-hornet-rps-optional.patch" reports/
       - name: Compile and compare package manifest
         run: |
           set -o pipefail
-          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make[2]'
+          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make\[[23]\].* -C .* (compile|install|download)'
       - name: Gather diagnostics
         if: always()
         shell: bash
