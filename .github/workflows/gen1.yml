@@ -31,6 +31,37 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools python3-pyelftools python3-venv rsync swig unzip zlib1g-dev file wget curl libelf-dev libtool libgmp-dev libmpc-dev libmpfr-dev liblzma-dev zstd time jq
           df -h .
+      - name: Pin independent Gen1 manifest and NSS 12.5
+        run: |
+          set -eu
+          echo '0411c4e8f131db0ae2aba7172509986a6fd48bb1b8596202bb7be168e1f8879a  target.manifest' | sha256sum -c -
+          mkdir -p reports/gen1
+          cat > reports/gen1/changes.txt <<'END'
+          base-files - 1~84b665b
+          coreutils-sort - 9.9-r2
+          geoview - 0.2.8-r1
+          haproxy - 3.2.21-r1
+          kernel - 6.12.112~f5c9faae9eaf6a408c665bc3d6f7d8ba-r1
+          kmod-usb-net-qmi-wwan - 6.12.112-r1
+          libev - 4.33-r3
+          libltdl7 - 2.5.4-r1
+          liblua5.4-5.4 - 5.4.7-r1
+          libpcap1 - 1.10.6-r1
+          libpcre2 - 10.47-r1
+          shadowsocks-rust-sslocal - 1.24.0-r1
+          simple-obfs-client - 0.0.5-r2
+          sing-box - 1.12.25-r1
+          tcpdump-mini - 4.99.6-r1
+          uqmi - 2025.07.30~7914da43-r2
+          v2ray-plugin - 5.49.0-r1
+          END
+          awk '{p[$1]=$0} END {for (i in p) print p[i]}' target.manifest reports/gen1/changes.txt | LC_ALL=C sort -k1,1 > reports/gen1/target.manifest
+          echo 'dd8701438f2348aefd4c57fb415f167f54639653023e4cda21a6f1971c259053  reports/gen1/target.manifest' | sha256sum -c -
+          test "$(wc -l < reports/gen1/target.manifest)" = 407
+          cp audit.py reports/gen1/
+          sed -i 's|python3 audit.py manifest|python3 reports/gen1/audit.py manifest|' build.sh
+          grep -Fq 'python3 reports/gen1/audit.py manifest "$1"' build.sh
+          echo 'CONFIG_NSS_FIRMWARE_VERSION_12_5=y' >> target.seed
       - name: Prepare Gen1 sources and configuration
         run: |
           set -o pipefail
@@ -73,20 +104,14 @@ jobs:
           b.write_text(b.read_text().replace(old, '(make -j"$jobs" || make -j1 V=s))'))
           PY
           cp immortalwrt/feeds/packages/lang/rust/Makefile reports/rust-host.mk
-      - name: Mark optional IPv4 RPS helper in NSS 11.4
+      - name: Verify NSS 12.5 for AW1000 Gen1
         run: |
           set -eu
           drv=immortalwrt/feeds/nss/qca-nss-drv
           test "$(git -C "$drv" rev-parse HEAD)" = 0d970dbf0185e3f53709bd803e8a466598023c57
-          test -d "$drv/patches-11.4"
-          cat > "$drv/patches-11.4/9999-hornet-rps-optional.patch" <<'PATCH'
-          --- a/nss_rps.c
-          +++ b/nss_rps.c
-          @@ -284 +284 @@
-          -static nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
-          +static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
-          PATCH
-          cp "$drv/patches-11.4/9999-hornet-rps-optional.patch" reports/
+          grep -Fxq 'CONFIG_NSS_FIRMWARE_VERSION_12_5=y' immortalwrt/.config
+          grep -Fxq 'CONFIG_TARGET_qualcommax_ipq807x_DEVICE_arcadyan_aw1000=y' immortalwrt/.config
+          grep -Fxq 'PKG_SOURCE_VERSION:=d5ee67b' "$drv/Makefile"
       - name: Compile and compare package manifest
         run: |
           set -o pipefail
@@ -118,7 +143,8 @@ jobs:
         run: |
           mkdir candidate
           cp immortalwrt/bin/targets/qualcommax/ipq807x/*arcadyan_aw1000*sysupgrade.bin candidate/
-          (cd candidate && sha256sum *.bin > SHA256SUMS)
+          cp immortalwrt/bin/targets/qualcommax/ipq807x/*arcadyan_aw1000*.manifest candidate/
+          (cd candidate && sha256sum *.bin *.manifest > SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Retain private build for review
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
