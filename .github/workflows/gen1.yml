@@ -42,15 +42,47 @@ jobs:
           cp immortalwrt/hornet.proposed immortalwrt/.config
           (cd immortalwrt && make defconfig)
           python3 audit.py config immortalwrt | tee reports/config-diff.txt
+      - name: Verify Rust 1.96.0 and ARM64 musl cross compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=aarch64-unknown-linux-musl
+          rustup toolchain install 1.96.0 --profile minimal --target "$target" --component rust-src --component llvm-tools-preview
+          export GEN1_RUST="$(rustc +1.96.0 --print sysroot)"
+          "$GEN1_RUST/bin/rustc" -vV | tee reports/rust.txt
+          "$GEN1_RUST/bin/cargo" --version | tee -a reports/rust.txt
+          echo 'pub fn check() -> usize { std::mem::size_of::<usize>() }' | "$GEN1_RUST/bin/rustc" --crate-type lib --target "$target" -Ctarget-feature=-crt-static --emit=obj -o /tmp/gen1.o -
+          file /tmp/gen1.o | tee -a reports/rust.txt | grep -i aarch64
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path('immortalwrt/feeds/packages/lang/rust/Makefile')
+          src = p.read_text()
+          assert 'PKG_VERSION:=1.96.0' in src
+          root = os.environ['GEN1_RUST']
+          assert pathlib.Path(root).is_absolute() and ' ' not in root
+          start = src.index('define Host/Uninstall')
+          end = src.index('$(eval $(call HostBuild))', start)
+          lines = ['GEN1_RUST:=' + root, 'define Host/Configure', '\t@test "$(RUSTC_TARGET_ARCH)" = aarch64-unknown-linux-musl', 'endef', 'define Host/Compile', '\t$(GEN1_RUST)/bin/rustc --version', 'endef', 'define Host/Install', '\tmkdir -p $(STAGING_DIR)/host/bin $(STAGING_DIR)/host/lib', '\tln -sfn $(GEN1_RUST)/lib/rustlib $(STAGING_DIR)/host/lib/rustlib']
+          for name in ['cargo','rustc','rustdoc']:
+              lines.append('\tln -sf $(GEN1_RUST)/bin/' + name + ' $(STAGING_DIR)/host/bin/' + name)
+          lines += ['\t$(STAGING_DIR)/host/bin/rustc --version','endef','']
+          p.write_text(src[:start] + '\n'.join(lines) + '\n' + src[end:])
+          b = pathlib.Path('build.sh')
+          old = 'make -j"$jobs")'
+          assert b.read_text().count(old) == 1
+          b.write_text(b.read_text().replace(old, '(make -j"$jobs" || make -j1 V=s))'))
+          PY
+          cp immortalwrt/feeds/packages/lang/rust/Makefile reports/rust-host.mk
       - name: Compile and compare package manifest
         run: |
           set -o pipefail
-          bash build.sh compile 2>&1 | tee >(tail -n 600 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make[2]'
+          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make[2]'
       - name: Gather diagnostics
         if: always()
         shell: bash
         run: |
           mkdir -p reports
+          df -h . > reports/disk.txt
           if [ -f immortalwrt/.config ]; then grep -E "^CONFIG_(TARGET_|PACKAGE_|USE_APK)" immortalwrt/.config > reports/options.txt || true; fi
           if [ -f immortalwrt/tmp/.packageinfo ]; then grep -E "^(Package:|ABI-Version:)" immortalwrt/tmp/.packageinfo > reports/metadata.txt; fi
           for f in immortalwrt/hornet.{proposed,missing} immortalwrt/bin/targets/qualcommax/ipq807x/*.{manifest,buildinfo}; do
