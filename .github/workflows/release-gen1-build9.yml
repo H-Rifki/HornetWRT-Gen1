@@ -1,0 +1,93 @@
+name: Release HornetWRT Gen1 build 9 beta
+on:
+  push:
+    branches: ['fix/gen1-nss12-build']
+    paths: ['.github/workflows/release-gen1-build9.yml']
+permissions:
+  contents: read
+concurrency:
+  group: release-gen1-build9
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'Zairifki/HornetWRT-Gen1' && github.ref == 'refs/heads/fix/gen1-nss12-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: Zairifki/HornetWRT-Gen1
+      TAG: v25.12-gen1-beta.1
+      SOURCE_COMMIT: e8fc02df2ce5dd0873b95584b1e707a97928d48c
+      IMAGE: hornetwrt-25.12-snapshot-r0-84b665b-qualcommax-ipq807x-arcadyan_aw1000-squashfs-sysupgrade.bin
+      MANIFEST: hornetwrt-25.12-snapshot-r0-84b665b-qualcommax-ipq807x-arcadyan_aw1000.manifest
+    steps:
+      - name: Download and verify exact successful build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            https://api.github.com/repos/Zairifki/HornetWRT-Gen1/actions/artifacts/17096826639/zip -o build9.zip
+          echo '940dd04281c944c6465fd338046c40a724cde52c222278445401a1ac4eb847eb  build9.zip' | sha256sum -c -
+          mkdir release-gen1
+          unzip -q build9.zip -d release-gen1
+          cd release-gen1
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" = 3
+          test -f "$IMAGE" && test -f "$MANIFEST" && test -f SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf '%s  %s\n' '802744c5ab604e7c4301302b63285db6488846dc15f48a49f9ab6e7edff4bed3' "$IMAGE" | sha256sum -c -
+          printf '%s  %s\n' 'dd8701438f2348aefd4c57fb415f167f54639653023e4cda21a6f1971c259053' "$MANIFEST" | sha256sum -c -
+      - name: Create beta release, verify uploaded assets, publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-gen1"
+          # Refuse to overwrite a release or tag.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite."
+            exit 1
+          fi
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
+          test "$refs" = 0
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          ## HornetWRT Gen1 — Beta 1 (Build #9)
+
+          First public preview for **Arcadyan AW1000 Gen1**.
+
+          - HornetWRT 25.12-SNAPSHOT, r0-84b665b
+          - Linux kernel 6.12.112; Qualcomm NSS 12.5
+          - Target qualcommax/ipq807x, aarch64_cortex-a53
+          - QModem 2.8.9 and Hornet modem integration, including automatic modem detection, band controls and LED integration in this build; hardware behavior has not been verified.
+          - Own signed HornetWRT OPKG feed with 405 indexed packages, hosted under this repository.
+          - OPKG index download and signature verification have passed on a running compatible HornetWRT router after manual feed configuration; this particular firmware image has not yet been boot-tested.
+
+          ### Downloads
+          - **sysupgrade.bin**: AW1000 Gen1 sysupgrade image only; not a factory installation image.
+          - **manifest**: exact installed package versions.
+          - **SHA256SUMS**: download integrity verification.
+
+          ### Important — experimental pre-release
+          The build and image checksum checks passed, but this image is not confirmed safe to flash on hardware. Do not install on other models or revisions. Use only for controlled testing after confirming device compatibility, backups and a working recovery method. No recommendation to flash until device-specific validation; do not force sysupgrade or wholesale OPKG upgrades. LED, band lock and cold boot remain unverified.
+
+          Package feed: https://github.com/Zairifki/HornetWRT-Gen1/tree/packages-gen1
+          Build and checks: https://github.com/Zairifki/HornetWRT-Gen1/actions/runs/49989556128
+          Exact build source/configuration: https://github.com/Zairifki/HornetWRT-Gen1/tree/e8fc02df2ce5dd0873b95584b1e707a97928d48c
+
+          Open-source components retain their respective upstream licenses and copyrights; consult the source configuration and manifest for component versions.
+          EOF
+          gh release create "$TAG" "$IMAGE" "$MANIFEST" SHA256SUMS \
+            --target "$SOURCE_COMMIT" --title 'HornetWRT Gen1 25.12 — Beta 1 (Build #9)' \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --draft --prerelease --latest=false
+          gh release view "$TAG" --json assets,isDraft,isPrerelease > "$RUNNER_TEMP/release-assets.json"
+          jq -e --arg image "$IMAGE" --arg manifest "$MANIFEST" \
+            '.isDraft and .isPrerelease and (.assets | length == 3) and
+            any(.assets[]; .name == $image and .size == 69305126) and
+            any(.assets[]; .name == $manifest and .size == 12205) and
+            any(.assets[]; .name == "SHA256SUMS" and .size == 307)' "$RUNNER_TEMP/release-assets.json"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets

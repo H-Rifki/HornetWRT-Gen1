@@ -1,6 +1,10 @@
 name: HornetWRT Gen1 private build
 on:
   workflow_dispatch:
+  push:
+    branches: ['fix/gen1-nss12-build']
+    paths:
+      - '.github/workflows/gen1.yml'
 permissions:
   contents: read
 concurrency:
@@ -8,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gen1:
-    if: github.event.repository.private == true && github.repository_owner == 'Zairifki'
+    if: github.repository_owner == 'Zairifki'
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -29,7 +33,7 @@ jobs:
             sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           fi
           sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools python3-pyelftools python3-venv rsync swig unzip zlib1g-dev file wget curl libelf-dev libtool libgmp-dev libmpc-dev libmpfr-dev liblzma-dev zstd time jq
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools python3-pyelftools python3-venv rsync swig unzip zlib1g-dev file wget curl libelf-dev libtool libgmp-dev libmpc-dev libmpfr-dev liblzma-dev zstd time jq squashfs-tools
           df -h .
       - name: Pin independent Gen1 manifest and NSS 12.5
         run: |
@@ -69,9 +73,22 @@ jobs:
           sed -i '/^# Recover three recipes/,$d' prepare.sh
           cp feeds.upstream reports/feeds.requested
           sed -i '/^CONFIG_VERSIONOPT=y/i CONFIG_IMAGEOPT=y' target.seed
+          # Avoid the virtual WeeChat dependency cycle in the pinned feeds.
+          # The application is not part of the Gen1 target manifest.
+          cat >> integrate.sh <<'SH'
+          test "$(grep -Fc 'LUCI_DEPENDS:=+luci-base +weechat +rpcd-mod-ucode' applications/luci-app-weechat/Makefile)" = 1
+          sed -i 's/+weechat +rpcd-mod-ucode/+weechat-minimal +rpcd-mod-ucode/' applications/luci-app-weechat/Makefile
+          grep -Fxq 'LUCI_DEPENDS:=+luci-base +weechat-minimal +rpcd-mod-ucode' applications/luci-app-weechat/Makefile
+          SH
           bash build.sh prepare 2>&1 | tee reports/prepare.txt | tail -n 30
+          if grep -Fq 'recursive dependency detected!' reports/prepare.txt; then
+            echo 'Kconfig dependency cycle remains'; exit 1
+          fi
           cp immortalwrt/hornet.proposed immortalwrt/.config
-          (cd immortalwrt && make defconfig)
+          (cd immortalwrt && make defconfig) 2>&1 | tee reports/defconfig.txt
+          if grep -Fq 'recursive dependency detected!' reports/defconfig.txt; then
+            echo 'Kconfig dependency cycle remains'; exit 1
+          fi
           python3 audit.py config immortalwrt | tee reports/config-diff.txt
       - name: Verify Rust 1.96.0 and ARM64 musl cross compiler
         shell: bash
@@ -112,16 +129,93 @@ jobs:
           grep -Fxq 'CONFIG_NSS_FIRMWARE_VERSION_12_5=y' immortalwrt/.config
           grep -Fxq 'CONFIG_TARGET_qualcommax_ipq807x_DEVICE_arcadyan_aw1000=y' immortalwrt/.config
           grep -Fxq 'PKG_SOURCE_VERSION:=d5ee67b' "$drv/Makefile"
+          # NSS 12.5 uses patches/; patches-11.4 is only for the older driver.
+          test -d "$drv/patches"
+          cat > "$drv/patches/9999-hornet-rps-optional.patch" <<'PATCH'
+          --- a/nss_rps.c
+          +++ b/nss_rps.c
+          @@ -287 +287 @@
+          -static nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          +static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          PATCH
+          cp "$drv/patches/9999-hornet-rps-optional.patch" reports/
+      - name: Preflight NSS 12.5 patch
+        run: |
+          set -euo pipefail
+          (cd immortalwrt && make -j1 package/feeds/nss/qca-nss-drv/prepare V=s) 2>&1 | tee reports/nss-prepare.txt
+          src=immortalwrt/build_dir/target-aarch64_cortex-a53_musl/linux-qualcommax_ipq807x/qca-nss-drv-12.5.2024.11.13~d5ee67b/nss_rps.c
+          test -f "$src"
+          grep -Fxq 'static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)' "$src"
+          echo 'NSS 12.5 RPS patch verified.'
+      - name: Integrate Hornet Gen1 modem and own opkg feed
+        run: |
+          set -euo pipefail
+          bash scripts/gen1-features.sh immortalwrt
+          cp immortalwrt/files/etc/opkg/distfeeds.conf reports/distfeeds.conf
+          cp immortalwrt/files/etc/uci-defaults/99-hornet-gen1 reports/
+      - name: Configure persistent package signing key if provided
+        shell: bash
+        env:
+          HORNET_USIGN_PRIVATE_B64: ${{ secrets.HORNET_USIGN_PRIVATE_B64 }}
+          HORNET_USIGN_PUBLIC_B64: ${{ secrets.HORNET_USIGN_PUBLIC_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HORNET_USIGN_PRIVATE_B64" ] && [ -z "$HORNET_USIGN_PUBLIC_B64" ]; then
+            echo 'This test build will use its own generated signing key.' > reports/signing.txt
+          else
+            test -n "$HORNET_USIGN_PRIVATE_B64" && test -n "$HORNET_USIGN_PUBLIC_B64"
+            umask 077
+            printf '%s' "$HORNET_USIGN_PRIVATE_B64" | base64 -d > immortalwrt/key-build
+            printf '%s' "$HORNET_USIGN_PUBLIC_B64" | base64 -d > immortalwrt/key-build.pub
+            chmod 0600 immortalwrt/key-build
+            chmod 0644 immortalwrt/key-build.pub
+            echo 'Persistent signing key provided by repository owner.' > reports/signing.txt
+          fi
       - name: Compile and compare package manifest
         run: |
           set -o pipefail
-          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make\[[23]\].* -C .* (compile|install|download)'
+          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:| -> |make\[[23]\].* -C .* (compile|install|download)'
+      - name: Collect and verify signed Gen1 package feed
+        run: |
+          set -euo pipefail
+          bash scripts/collect-feed.sh immortalwrt gen1-package-feed | tee reports/package-feed.txt
+          dir=gen1-package-feed/6.12.112-f5c9faae9eaf6a408c665bc3d6f7d8ba
+          image=$(find immortalwrt/bin/targets/qualcommax/ipq807x -maxdepth 1 -name '*arcadyan_aw1000*sysupgrade.bin' -print -quit)
+          test -n "$image"
+          tar -xOf "$image" sysupgrade-arcadyan_aw1000/root > /tmp/hornet-gen1-root.squashfs
+          unsquashfs -cat /tmp/hornet-gen1-root.squashfs etc/opkg/distfeeds.conf | tee reports/image-distfeeds.txt
+          grep -Fxq 'src/gz hornetwrt_gen1 https://raw.githubusercontent.com/Zairifki/HornetWRT-Gen1/packages-gen1/6.12.112-f5c9faae9eaf6a408c665bc3d6f7d8ba' reports/image-distfeeds.txt
+          for path in etc/uci-defaults/99-hornet-gen1 etc/init.d/hornet-modem-boot usr/bin/led-status.sh www/luci-static/resources/view/hornet-modem.js; do
+            unsquashfs -cat /tmp/hornet-gen1-root.squashfs "$path" > /tmp/hornet-feature-check
+            test -s /tmp/hornet-feature-check
+          done
+          grep -Fq 'admin/modem/qmodem/modem_debug' /tmp/hornet-feature-check
+          keyid=$(immortalwrt/staging_dir/host/bin/usign -F -p "$dir/hornet-gen1.pub")
+          unsquashfs -cat /tmp/hornet-gen1-root.squashfs "etc/opkg/keys/$keyid" > /tmp/hornet-gen1-image.pub
+          cmp "$dir/hornet-gen1.pub" /tmp/hornet-gen1-image.pub
+          echo "Verified signing key: $keyid" >> reports/package-feed.txt
+          rm -f /tmp/hornet-gen1-root.squashfs /tmp/hornet-feature-check /tmp/hornet-gen1-image.pub
+      - name: Retain signed packages for review
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gen1-signed-package-feed
+          path: gen1-package-feed/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Gather diagnostics
         if: always()
         shell: bash
         run: |
           mkdir -p reports
           df -h . > reports/disk.txt
+          free -h > reports/memory.txt
+          for f in immortalwrt/bin/targets/qualcommax/ipq807x/*arcadyan_aw1000*.manifest; do
+            if [ -f "$f" ] && [ -f reports/gen1/audit.py ]; then
+              python3 reports/gen1/audit.py manifest "$f" > reports/manifest-diff.txt || true
+            fi
+          done
           if [ -f immortalwrt/.config ]; then grep -E "^CONFIG_(TARGET_|PACKAGE_|USE_APK)" immortalwrt/.config > reports/options.txt || true; fi
           if [ -f immortalwrt/tmp/.packageinfo ]; then grep -E "^(Package:|ABI-Version:)" immortalwrt/tmp/.packageinfo > reports/metadata.txt; fi
           for f in immortalwrt/hornet.{proposed,missing} immortalwrt/bin/targets/qualcommax/ipq807x/*.{manifest,buildinfo}; do
