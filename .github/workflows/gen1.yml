@@ -1,6 +1,10 @@
 name: HornetWRT Gen1 private build
 on:
   workflow_dispatch:
+  push:
+    branches: ['fix/gen1-nss12-build']
+    paths:
+      - '.github/workflows/gen1.yml'
 permissions:
   contents: read
 concurrency:
@@ -69,9 +73,22 @@ jobs:
           sed -i '/^# Recover three recipes/,$d' prepare.sh
           cp feeds.upstream reports/feeds.requested
           sed -i '/^CONFIG_VERSIONOPT=y/i CONFIG_IMAGEOPT=y' target.seed
+          # Avoid the virtual WeeChat dependency cycle in the pinned feeds.
+          # The application is not part of the Gen1 target manifest.
+          cat >> integrate.sh <<'SH'
+          test "$(grep -Fc 'LUCI_DEPENDS:=+luci-base +weechat +rpcd-mod-ucode' applications/luci-app-weechat/Makefile)" = 1
+          sed -i 's/+weechat +rpcd-mod-ucode/+weechat-minimal +rpcd-mod-ucode/' applications/luci-app-weechat/Makefile
+          grep -Fxq 'LUCI_DEPENDS:=+luci-base +weechat-minimal +rpcd-mod-ucode' applications/luci-app-weechat/Makefile
+          SH
           bash build.sh prepare 2>&1 | tee reports/prepare.txt | tail -n 30
+          if grep -Fq 'recursive dependency detected!' reports/prepare.txt; then
+            echo 'Kconfig dependency cycle remains'; exit 1
+          fi
           cp immortalwrt/hornet.proposed immortalwrt/.config
-          (cd immortalwrt && make defconfig)
+          (cd immortalwrt && make defconfig) 2>&1 | tee reports/defconfig.txt
+          if grep -Fq 'recursive dependency detected!' reports/defconfig.txt; then
+            echo 'Kconfig dependency cycle remains'; exit 1
+          fi
           python3 audit.py config immortalwrt | tee reports/config-diff.txt
       - name: Verify Rust 1.96.0 and ARM64 musl cross compiler
         shell: bash
@@ -112,16 +129,40 @@ jobs:
           grep -Fxq 'CONFIG_NSS_FIRMWARE_VERSION_12_5=y' immortalwrt/.config
           grep -Fxq 'CONFIG_TARGET_qualcommax_ipq807x_DEVICE_arcadyan_aw1000=y' immortalwrt/.config
           grep -Fxq 'PKG_SOURCE_VERSION:=d5ee67b' "$drv/Makefile"
+          # NSS 12.5 uses patches/; patches-11.4 is only for the older driver.
+          test -d "$drv/patches"
+          cat > "$drv/patches/9999-hornet-rps-optional.patch" <<'PATCH'
+          --- a/nss_rps.c
+          +++ b/nss_rps.c
+          @@ -287 +287 @@
+          -static nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          +static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)
+          PATCH
+          cp "$drv/patches/9999-hornet-rps-optional.patch" reports/
+      - name: Preflight NSS 12.5 patch
+        run: |
+          set -euo pipefail
+          (cd immortalwrt && make -j1 package/feeds/nss/qca-nss-drv/prepare V=s) 2>&1 | tee reports/nss-prepare.txt
+          src=immortalwrt/build_dir/target-aarch64_cortex-a53_musl/linux-qualcommax_ipq807x/qca-nss-drv-12.5.2024.11.13~d5ee67b/nss_rps.c
+          test -f "$src"
+          grep -Fxq 'static __maybe_unused nss_tx_status_t nss_rps_ipv4_hash_bitmap_cfg(struct nss_ctx_instance *nss_ctx, int hash_bitmap)' "$src"
+          echo 'NSS 12.5 RPS patch verified.'
       - name: Compile and compare package manifest
         run: |
           set -o pipefail
-          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:|make\[[23]\].* -C .* (compile|install|download)'
+          bash build.sh compile 2>&1 | tee >(tail -c 4000000 > reports/build-tail.txt) | grep --line-buffered -E 'Compiler slots|Entering directory|[Ee]rror|FAILED|failed|Perbezaan:| -> |make\[[23]\].* -C .* (compile|install|download)'
       - name: Gather diagnostics
         if: always()
         shell: bash
         run: |
           mkdir -p reports
           df -h . > reports/disk.txt
+          free -h > reports/memory.txt
+          for f in immortalwrt/bin/targets/qualcommax/ipq807x/*arcadyan_aw1000*.manifest; do
+            if [ -f "$f" ] && [ -f reports/gen1/audit.py ]; then
+              python3 reports/gen1/audit.py manifest "$f" > reports/manifest-diff.txt || true
+            fi
+          done
           if [ -f immortalwrt/.config ]; then grep -E "^CONFIG_(TARGET_|PACKAGE_|USE_APK)" immortalwrt/.config > reports/options.txt || true; fi
           if [ -f immortalwrt/tmp/.packageinfo ]; then grep -E "^(Package:|ABI-Version:)" immortalwrt/tmp/.packageinfo > reports/metadata.txt; fi
           for f in immortalwrt/hornet.{proposed,missing} immortalwrt/bin/targets/qualcommax/ipq807x/*.{manifest,buildinfo}; do
