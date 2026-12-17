@@ -1,0 +1,103 @@
+name: Publish verified HornetWRT Gen1 build 9 feed
+on:
+  push:
+    branches: ['fix/gen1-nss12-build']
+    paths: ['.github/workflows/publish-gen1-feed.yml']
+permissions:
+  contents: read
+concurrency:
+  group: publish-gen1-build9-feed
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Zairifki/HornetWRT-Gen1' && github.ref == 'refs/heads/fix/gen1-nss12-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FEED_DIR: 6.12.112-f5c9faae9eaf6a408c665bc3d6f7d8ba
+    steps:
+      - name: Download exact signed build 9 artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            https://api.github.com/repos/Zairifki/HornetWRT-Gen1/actions/artifacts/17095738292/zip -o gen1-feed.zip
+          echo '114c1ba7128df8154489239342af839b1b097f8b8fd74a998dbe27169eaa72e7  gen1-feed.zip' | sha256sum -c -
+          mkdir gen1-feed
+          unzip -q gen1-feed.zip -d gen1-feed
+      - name: Validate feed and public signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gen1-feed/$FEED_DIR"
+          sha256sum -c INDEX-SHA256SUMS
+          gzip -dc Packages.gz | cmp Packages -
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, hashlib, re, subprocess, tempfile
+          p = Path('Packages').read_bytes()
+          pub = base64.b64decode(Path('hornet-gen1.pub').read_text().splitlines()[1])
+          sig = base64.b64decode(Path('Packages.sig').read_text().splitlines()[1])
+          assert len(pub) == 42 and len(sig) == 74 and pub[:10] == sig[:10]
+          with tempfile.TemporaryDirectory() as tmp:
+              key, signature = Path(tmp)/'key.der', Path(tmp)/'sig'
+              key.write_bytes(bytes.fromhex('302a300506032b6570032100') + pub[10:])
+              signature.write_bytes(sig[10:])
+              subprocess.run(['openssl','pkeyutl','-verify','-pubin','-keyform','DER','-inkey',str(key),'-rawin','-in','Packages','-sigfile',str(signature)],check=True)
+          names = set()
+          for block in p.decode().split('\n\n'):
+              if not block.strip(): continue
+              d = dict(l.split(': ',1) for l in block.splitlines() if ': ' in l and not l.startswith(' '))
+              f = d['Filename'].removeprefix('./')
+              assert re.fullmatch(r'[a-zA-Z0-9+._~%-]+\.ipk',f) and f not in names
+              b = Path(f).read_bytes()
+              assert len(b) == int(d['Size']) and hashlib.sha256(b).hexdigest() == d['SHA256sum'],f
+              names.add(f)
+          assert len(names) == 405
+          files = set(x.name for x in Path('.').iterdir() if x.is_file())
+          indexes = {'Packages','Packages.gz','Packages.sig','Packages.manifest','INDEX-SHA256SUMS','hornet-gen1.pub'}
+          assert files == names | indexes | {'kernel_6.12.112~f5c9faae9eaf6a408c665bc3d6f7d8ba-r1_aarch64_cortex-a53.ipk','libc_1.2.5-r5_aarch64_cortex-a53.ipk'}
+          assert all(x.is_file() and not x.is_symlink() for x in Path('.').iterdir())
+          print('Verified 405 indexed packages and signing key')
+          PY
+      - name: Publish only verified package artifact to new branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gen1-feed"
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" = 1
+          test -d "$FEED_DIR"
+          gh auth setup-git --hostname github.com
+          remote=https://github.com/Zairifki/HornetWRT-Gen1.git
+          set +e
+          git ls-remote --exit-code --heads "$remote" refs/heads/packages-gen1
+          rc=$?
+          set -e
+          if [ "$rc" != 2 ]; then
+            echo "Refusing publication: branch exists or lookup failed ($rc)"
+            exit 1
+          fi
+          cat > README.md <<'EOF'
+          # HornetWRT Gen1 package feed
+
+          Signed IPKs from HornetWRT Gen1 build 9 (NSS 12.5, kernel 6.12.112, AW1000 Gen1).
+          Source/build configuration: https://github.com/Zairifki/HornetWRT-Gen1/tree/e8fc02df2ce5dd0873b95584b1e707a97928d48c
+          Build logs and artifacts: https://github.com/Zairifki/HornetWRT-Gen1/actions/runs/49989556128
+
+          This is the original signed package artifact, without changes to its index or signing key.
+          Packages retain their respective upstream licenses and copyrights; refer to the build source configuration and package metadata for upstream source references.
+          Use only with the matching firmware and its installed public key. Kernel and libc files are not indexed; do not manually upgrade them.
+          EOF
+          git init -b packages-gen1
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$FEED_DIR" README.md
+          git commit -qm 'Publish verified HornetWRT Gen1 build 9 signed IPK feed'
+          git push "$remote" HEAD:refs/heads/packages-gen1
