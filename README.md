@@ -2,9 +2,29 @@
 
 Firmware Arcadyan AW1000 Gen1. Stable release belum tersedia; [Beta 1 (Build #9)](https://github.com/Zairifki/HornetWRT-Gen1/releases/tag/v25.12-gen1-beta.1) untuk ujian terkawal. NSS 12.5, kernel 6.12.112, feed OPKG sendiri.
 
+## Status ujian perkakasan — 17 Disember 2026
+
+**Ujian boot awal lulus pada satu Arcadyan AW1000 sebenar (laporan pemilik projek).** Pemilik mengesahkan imej Gen1 Beta 1 Build #9 telah diflash; diagnostik SSH menunjukkan revision dan komponen yang sepadan. Ini bukan pengesahan bebas checksum imej yang pernah diflash atau kelulusan untuk penggunaan produksi.
+
+| Ujian | Keputusan |
+| --- | --- |
+| Boot dan SSH | Lulus berdasarkan laporan pemilik dan diagnostik |
+| Board / target | `arcadyan,aw1000` / `qualcommax/ipq807x` |
+| Firmware / kernel | 25.12-SNAPSHOT r0-84b665b / 6.12.112 |
+| QModem | 2.8.9-r1 dipasang; fungsi modem belum diuji sepenuhnya |
+| NSS | qca_nss_dp, qca_nss_drv dan qca_ssdk dimuatkan; versi firmware NSS dan offload trafik sebenar belum disahkan melalui diagnostik |
+| Flow offloading | Software dan hardware diaktifkan dalam UCI; bukan bukti acceleration sebenar |
+| Internet / HTTPS | Google, GitHub melalui CURL dan GitHub Raw berjaya |
+| OPKG feed | `opkg update` dan pengesahan tandatangan lulus; jumlah indeks pakej yang boleh dibaca belum disahkan |
+| Hornet Theme r4 | SHA256 IPK lulus; upgrade r3 ke r4 berjaya, paparan LuCI belum diuji sepenuhnya |
+| Uptime | 4 jam 28 minit pada masa diagnostik; bukan ujian ketahanan jangka panjang |
+| Isu diketahui | WGET/uclient-fetch timeout ke github.com; CURL berjaya memuat turun IPK. Punca dalaman belum dikenal pasti. |
+
+**Masih perlu diuji sebelum keluaran stabil:** cold boot/reboot, pemulihan, kestabilan 24–72 jam, Wi-Fi dan LAN, 5G SA/NSA, band/cell lock, LED, modem, throughput dan kaunter NSS sebenar, serta keserasian pakej/kernel ABI. Kekalkan status Beta 1; jangan flash pada model lain atau paksa sysupgrade. Ujian satu peranti tidak menjamin semua unit serasi.
+
 ## SSH: Muat turun dan semak firmware AW1000 Gen1
 
-**Beta, belum disahkan boot pada perkakasan sebenar.** Arahan ini hanya memuat turun, menyediakan sandaran dan menjalankan ujian keserasian; ia tidak menjalankan flash. Pastikan model AW1000 Gen1, bekalan kuasa stabil, sambungan LAN, recovery yang diketahui dan ruang /tmp mencukupi (sekurang-kurangnya 80 MiB). Jangan gunakan untuk pemasangan factory atau model lain.
+**Beta: ujian boot awal lulus pada satu AW1000, tetapi pengesahan penuh perkakasan dan recovery belum selesai.** Arahan ini hanya memuat turun, menyediakan sandaran dan menjalankan ujian keserasian; ia tidak menjalankan flash. Pastikan model AW1000 Gen1, bekalan kuasa stabil, sambungan LAN, recovery yang diketahui dan ruang /tmp mencukupi (sekurang-kurangnya 80 MiB). Jangan gunakan untuk pemasangan factory atau model lain.
 
 ```sh
 (
@@ -54,7 +74,7 @@ Arahan kedua memulakan flash dan reboot; jangan putuskan kuasa. Jangan gunakan `
 
 ### Jika WGET timeout
 
-Panduan SSH memilih CURL dahulu (retry, timeout dan redirect HTTPS), kemudian WGET jika CURL tiada atau gagal. Fail sementara dibuang jika download atau ujian gagal. Pada satu AW1000, CURL berjaya memuat turun aset Hornet Theme walaupun WGET/uclient-fetch timeout. Firmware ini belum diuji muat turun pada router tersebut. Ini bukan pembaikan downloader OPKG atau konfigurasi Passwall2.
+Panduan SSH memilih CURL dahulu (retry, timeout dan redirect HTTPS), kemudian WGET jika CURL tiada atau gagal. Fail sementara dibuang jika download atau ujian gagal. Pada satu AW1000, CURL berjaya memuat turun aset Hornet Theme walaupun WGET/uclient-fetch timeout. Muat turun imej firmware melalui panduan CURL ini belum diuji secara khusus pada router tersebut; pemilik mengesahkan Beta 1 sudah berjalan. Ini bukan pembaikan downloader OPKG atau konfigurasi Passwall2.
 
 ### OPKG HornetWRT Gen1 (firmware dan ABI sepadan sahaja)
 
