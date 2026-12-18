@@ -1,0 +1,60 @@
+#!/bin/sh
+# HornetWRT SSH dashboard - read-only system status.
+# Derived from the dashboard supplied by the repository owner.
+amber= gray= bold= reset=
+if [ -t 1 ] && [ -n "${TERM:-}" ] && [ "$TERM" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
+    amber=$(printf '\033[33m')
+    gray=$(printf '\033[90m')
+    bold=$(printf '\033[1m')
+    reset=$(printf '\033[0m')
+fi
+
+row() {
+    printf '  %s%-11s%s %s\n' "$gray" "$1" "$reset" "${2:-Unavailable}"
+}
+
+heading() {
+    printf '\n%s%s%s\n' "$amber" "$1" "$reset"
+}
+
+show_status() {
+    firmware=HornetWRT
+    if [ -r /etc/openwrt_release ]; then
+        firmware=$(awk -F"'" '/^DISTRIB_DESCRIPTION=/{ print $2; exit }' /etc/openwrt_release)
+    fi
+    uptime_text=$(awk '{
+        t=int($1); printf "%dd %02dh %02dm", int(t/86400), int(t%86400/3600), int(t%3600/60)
+    }' /proc/uptime 2>/dev/null)
+    load_text=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null)
+    memory=$(awk '
+        /^MemTotal:/ { total=$2 }
+        /^MemAvailable:/ { available=$2; seen=1 }
+        END { if (total && seen) printf "%.0f / %.0f MiB used", (total-available)/1024, total/1024 }
+    ' /proc/meminfo 2>/dev/null)
+    filesystem=/
+    if awk '$2=="/overlay" {found=1} END {exit !found}' /proc/mounts; then
+        filesystem=/overlay
+    fi
+    storage=$(df -P -k "$filesystem" 2>/dev/null | awk 'NR==2 {
+        printf "%s used / %.0f MiB free", $5, $4/1024
+    }')
+    printf '%s%s' "$bold" "$amber"
+    printf 'HornetWRT Gen1 25.12\n'
+    printf '%s%s---------------------------------------------%s\n' "$reset" "$amber" "$reset"
+    heading SYSTEM
+    row 'Date/time' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+    device_label=$(cat /tmp/sysinfo/model 2>/dev/null)
+    row 'Device' "${device_label:-OpenWrt router}"
+    row 'Firmware' "$firmware"
+    row 'Kernel' "$(uname -r)"
+    row 'Uptime' "$uptime_text"
+    row 'Load avg' "$load_text"
+    row 'RAM' "$memory"
+    row 'Storage' "$storage"
+    printf "\n"
+}
+
+case "${1:-}" in
+    ''|--status) show_status ;;
+    *) printf 'Usage: hornet-dashboard [--status]\n' >&2; exit 2 ;;
+esac

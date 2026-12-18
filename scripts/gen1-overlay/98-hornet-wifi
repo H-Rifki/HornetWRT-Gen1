@@ -1,0 +1,36 @@
+#!/bin/sh
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'arcadyan,aw1000' ] || exit 0
+# Generate radio configuration if it does not yet exist.
+uci -q show wireless | grep -q '=wifi-device$' || wifi config
+# Only configure default APs; never overwrite a user's custom SSID or key.
+for iface in $(uci -q show wireless | sed -n 's/^wireless\.\([^=]*\)=wifi-iface$/\1/p'); do
+    [ "$(uci -q get "wireless.$iface.mode")" = ap ] || continue
+    [ "$(uci -q get "wireless.$iface.network")" = lan ] || continue
+    ssid="$(uci -q get "wireless.$iface.ssid")"
+    key="$(uci -q get "wireless.$iface.key")"
+    case "$ssid" in ''|OpenWrt|ImmortalWrt|HornetWRT|HornetWrt) ;; *) continue ;; esac
+    [ -z "$key" ] || continue
+    dev="$(uci -q get "wireless.$iface.device")"
+    band="$(uci -q get "wireless.$dev.band")"
+    [ -n "$band" ] || band="$(uci -q get "wireless.$dev.hwmode")"
+    case "$band" in
+        5g|11a) name=HornetWrt_5GHz ;;
+        2g|11g|11b) name=HornetWrt_2.4GHz ;;
+        *) continue ;;
+    esac
+    uci set "wireless.$iface.ssid=$name"
+    uci set "wireless.$iface.encryption=psk2"
+    uci set "wireless.$iface.key=password"
+    uci set "wireless.$iface.disabled=0"
+    uci set "wireless.$dev.disabled=0"
+done
+uci -q commit wireless
+# Front-panel LEDs have one runtime owner; keep Ethernet port indicators.
+for section in $(uci -q show system | sed -n 's/^system\.\([^=]*\)=led$/\1/p' | sed '1!G;h;$!d'); do
+    case "$(uci -q get "system.$section.sysfs")" in
+        green:power|*:5g|*:signal|*:wifi|*:internet|*:phone)
+            uci -q delete "system.$section" ;;
+    esac
+done
+uci -q commit system
+exit 0

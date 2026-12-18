@@ -1,10 +1,12 @@
-name: HornetWRT Gen1 private build
+name: HornetWRT Gen1 25.12 build
 on:
   workflow_dispatch:
   push:
-    branches: ['fix/gen1-nss12-build']
+    branches: ['main']
     paths:
       - '.github/workflows/gen1.yml'
+      - 'scripts/gen1-features.sh'
+      - 'scripts/gen1-overlay/**'
 permissions:
   contents: read
 concurrency:
@@ -12,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   gen1:
-    if: github.repository_owner == 'Zairifki'
+    if: github.repository_owner == 'H-Rifki'
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -184,8 +186,8 @@ jobs:
           test -n "$image"
           tar -xOf "$image" sysupgrade-arcadyan_aw1000/root > /tmp/hornet-gen1-root.squashfs
           unsquashfs -cat /tmp/hornet-gen1-root.squashfs etc/opkg/distfeeds.conf | tee reports/image-distfeeds.txt
-          grep -Fxq 'src/gz hornetwrt_gen1 https://raw.githubusercontent.com/Zairifki/HornetWRT-Gen1/packages-gen1/6.12.112-f5c9faae9eaf6a408c665bc3d6f7d8ba' reports/image-distfeeds.txt
-          for path in etc/uci-defaults/99-hornet-gen1 etc/init.d/hornet-modem-boot usr/bin/led-status.sh www/luci-static/resources/view/hornet-modem.js; do
+          grep -Fxq 'src/gz hornetwrt_gen1 https://raw.githubusercontent.com/H-Rifki/HornetWRT-Gen1/packages-gen1/6.12.112-f5c9faae9eaf6a408c665bc3d6f7d8ba' reports/image-distfeeds.txt
+          for path in etc/uci-defaults/98-hornet-wifi etc/uci-defaults/99-hornet-gen1 etc/init.d/led-status etc/init.d/hornet-modem-boot usr/bin/led-status.sh usr/bin/hornet-dashboard etc/profile.d/99-hornet-dashboard.sh www/luci-static/resources/view/hornet-modem.js; do
             unsquashfs -cat /tmp/hornet-gen1-root.squashfs "$path" > /tmp/hornet-feature-check
             test -s /tmp/hornet-feature-check
           done

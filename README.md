@@ -1,6 +1,13 @@
 # HornetWRT-Gen1
 
-Firmware Arcadyan AW1000 Gen1. Stable release belum tersedia; [Beta 1 (Build #9)](https://github.com/Zairifki/HornetWRT-Gen1/releases/tag/v25.12-gen1-beta.1) untuk ujian terkawal. NSS 12.5, kernel 6.12.112, feed OPKG sendiri.
+Firmware Arcadyan AW1000 Gen1. Stable release belum tersedia; [Beta 1 (Build #9)](https://github.com/H-Rifki/HornetWRT-Gen1/releases/tag/v25.12-gen1-beta.1) untuk ujian terkawal. NSS 12.5, kernel 6.12.112, feed OPKG sendiri.
+
+## Kemas kini selepas Beta 1 (calon, belum dikompilasi)
+
+- Animasi boot panel AW1000, warna 5G SA/NSA/LTE, kualiti signal, aktiviti Wi-Fi, penunjuk internet berasaskan ping dan modem/telefon.
+- SSID lalai `HornetWrt_5GHz` dan `HornetWrt_2.4GHz`, WPA2-PSK `password`. Tukar kata laluan selepas pemasangan. Konfigurasi Wi-Fi tersuai sedia ada dikekalkan.
+- Dashboard SSH HornetWRT Gen1 25.12 tanpa menu asing; arahan shell biasa seperti `reboot` dikekalkan.
+- Semua perubahan masih memerlukan kompilasi dan ujian AW1000 sebenar. Build Gen1 hanya dimulakan selepas build firmware Pro-GEN1 berjaya.
 
 ## Status ujian perkakasan — 17 Disember 2026
 
@@ -56,7 +63,7 @@ Firmware Arcadyan AW1000 Gen1. Stable release belum tersedia; [Beta 1 (Build #9)
     echo "Download gagal. Semak sambungan GitHub, DNS dan proxy." >&2
     return 1
   }
-  download "$d/$f" "https://github.com/Zairifki/HornetWRT-Gen1/releases/download/v25.12-gen1-beta.1/$f" 900
+  download "$d/$f" "https://github.com/H-Rifki/HornetWRT-Gen1/releases/download/v25.12-gen1-beta.1/$f" 900
   printf '%s  %s\n' '802744c5ab604e7c4301302b63285db6488846dc15f48a49f9ab6e7edff4bed3' "$d/$f" | sha256sum -c -
   sysupgrade -T "$d/$f"
   mv -f "$d/$f" "/tmp/$f"
@@ -83,6 +90,6 @@ opkg update
 opkg list-upgradable
 ```
 
-Feed asal bertandatangan: https://github.com/Zairifki/HornetWRT-Gen1/tree/packages-gen1 . Jangan naik taraf semua pakej sistem/kernel secara pukal.
+Feed asal bertandatangan: https://github.com/H-Rifki/HornetWRT-Gen1/tree/packages-gen1 . Jangan naik taraf semua pakej sistem/kernel secara pukal.
 
-[Semua release](https://github.com/Zairifki/HornetWRT-Gen1/releases) · [Feed pakej](https://github.com/Zairifki/HornetWRT-Gen1/tree/packages-gen1)
+[Semua release](https://github.com/H-Rifki/HornetWRT-Gen1/releases) · [Feed pakej](https://github.com/H-Rifki/HornetWRT-Gen1/tree/packages-gen1)
